@@ -1,0 +1,956 @@
+import React, { useState, useEffect } from 'react';
+import { BookOpen, Video, Users, Home, Plus, Edit, Trash2, Play, CheckCircle, Lock, Menu, X, Settings, RefreshCw, AlertCircle, FileText, HelpCircle } from 'lucide-react';
+
+const LMSPlatform = () => {
+  const [currentView, setCurrentView] = useState('setup');
+  const [currentUser, setCurrentUser] = useState(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  
+  // API Configuration
+  const [apiUrl, setApiUrl] = useState('');
+  const [isConnected, setIsConnected] = useState(false);
+  
+  // Data states
+  const [courses, setCourses] = useState([]);
+  const [modules, setModules] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [userProgress, setUserProgress] = useState([]);
+  const [selectedCourse, setSelectedCourse] = useState(null);
+  const [selectedModule, setSelectedModule] = useState(null);
+  
+  // Quiz state
+  const [quizAnswer, setQuizAnswer] = useState('');
+  const [quizFeedback, setQuizFeedback] = useState('');
+  const [showQuiz, setShowQuiz] = useState(false);
+
+  useEffect(() => {
+    loadConfig();
+  }, []);
+
+  const loadConfig = async () => {
+    try {
+      const config = await window.storage.get('lms_api_config');
+      if (config) {
+        const data = JSON.parse(config.value);
+        setApiUrl(data.url);
+        await testConnection(data.url);
+      }
+    } catch (error) {
+      console.log('No config found');
+    }
+  };
+
+  const saveConfig = async (url) => {
+    try {
+      await window.storage.set('lms_api_config', JSON.stringify({ url }));
+    } catch (error) {
+      console.error('Error saving config:', error);
+    }
+  };
+
+  const apiCall = async (action, data = {}) => {
+    try {
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, ...data })
+      });
+      const result = await response.json();
+      if (result.success) {
+        return result.data;
+      } else {
+        throw new Error(result.data?.error || 'API call failed');
+      }
+    } catch (error) {
+      console.error('API Error:', error);
+      throw error;
+    }
+  };
+
+  const testConnection = async (url) => {
+    setLoading(true);
+    setError('');
+    try {
+      const testResponse = await fetch(url + '?action=test');
+      const result = await testResponse.json();
+      if (result.success) {
+        setIsConnected(true);
+        await syncData(url);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      setError('Tidak dapat terhubung ke API. Pastikan URL benar dan Apps Script sudah di-deploy.');
+      setIsConnected(false);
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const syncData = async (url) => {
+    try {
+      const tempApiUrl = apiUrl || url;
+      
+      const coursesRes = await fetch(tempApiUrl + '?action=getCourses');
+      const coursesData = await coursesRes.json();
+      if (coursesData.success) setCourses(coursesData.data);
+
+      const modulesRes = await fetch(tempApiUrl + '?action=getModules');
+      const modulesData = await modulesRes.json();
+      if (modulesData.success) setModules(modulesData.data);
+
+      const usersRes = await fetch(tempApiUrl + '?action=getUsers');
+      const usersData = await usersRes.json();
+      if (usersData.success) setUsers(usersData.data);
+
+      return true;
+    } catch (error) {
+      console.error('Sync error:', error);
+      return false;
+    }
+  };
+
+  const loadUserProgress = async (userId) => {
+    try {
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'getProgress', userId })
+      });
+      const result = await response.json();
+      if (result.success) {
+        setUserProgress(result.data);
+      }
+    } catch (error) {
+      console.error('Error loading progress:', error);
+    }
+  };
+
+  const saveProgress = async (courseId, moduleId, completed = true) => {
+    try {
+      await apiCall('saveProgress', {
+        userId: currentUser.id,
+        courseId,
+        moduleId,
+        completed: completed.toString()
+      });
+      await loadUserProgress(currentUser.id);
+    } catch (error) {
+      console.error('Error saving progress:', error);
+    }
+  };
+
+  const submitQuizAnswer = async (moduleId, answer) => {
+    try {
+      setLoading(true);
+      const result = await apiCall('checkQuizAnswer', { moduleId, answer });
+      
+      if (result.isCorrect) {
+        await apiCall('saveQuizAnswer', {
+          userId: currentUser.id,
+          moduleId,
+          answer,
+          isCorrect: true
+        });
+        setQuizFeedback('✅ ' + result.message);
+        setTimeout(() => {
+          setShowQuiz(false);
+          setQuizFeedback('');
+          setQuizAnswer('');
+        }, 2000);
+        return true;
+      } else {
+        setQuizFeedback('❌ ' + result.message);
+        return false;
+      }
+    } catch (error) {
+      setQuizFeedback('❌ Terjadi kesalahan');
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const extractYouTubeId = (url) => {
+    if (!url) return '';
+    const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
+    const match = url.match(regExp);
+    return (match && match[2].length === 11) ? match[2] : '';
+  };
+
+  // Setup View
+  const SetupView = () => {
+    const [urlInput, setUrlInput] = useState(apiUrl);
+
+    const handleConnect = async () => {
+      const success = await testConnection(urlInput);
+      if (success) {
+        setApiUrl(urlInput);
+        await saveConfig(urlInput);
+        setCurrentView('login');
+      }
+    };
+
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-blue-500 to-purple-600 p-4">
+        <div className="max-w-5xl mx-auto">
+          <div className="bg-white rounded-lg shadow-2xl p-8 mb-6">
+            <div className="text-center mb-8">
+              <BookOpen className="w-16 h-16 text-blue-600 mx-auto mb-4" />
+              <h1 className="text-3xl font-bold text-gray-800">LMS Platform</h1>
+              <p className="text-gray-600 mt-2">Setup Google Apps Script Integration</p>
+            </div>
+
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-6 mb-6">
+              <h3 className="font-bold text-blue-900 flex items-center mb-4">
+                <AlertCircle className="w-5 h-5 mr-2" />
+                Panduan Setup - 3 Langkah Mudah
+              </h3>
+              
+              <div className="space-y-6 text-sm text-blue-900">
+                <div className="bg-white p-4 rounded-lg">
+                  <p className="font-bold text-lg mb-3">📝 LANGKAH 1: Buat Google Spreadsheet</p>
+                  <ol className="list-decimal list-inside space-y-2 ml-4">
+                    <li>Buka Google Sheets, buat spreadsheet baru</li>
+                    <li>Buat <strong>4 sheet</strong> dengan nama persis seperti ini:</li>
+                  </ol>
+                  
+                  <div className="mt-4 space-y-3">
+                    <div className="bg-gray-50 p-3 rounded border-l-4 border-blue-500">
+                      <p className="font-bold">Sheet 1: "Courses"</p>
+                      <p className="text-xs font-mono bg-white p-2 mt-1 rounded">
+                        id | title | description | category | status
+                      </p>
+                      <p className="text-xs text-gray-600 mt-1">
+                        Contoh data: course1 | Belajar React | Kursus React JS untuk pemula | Programming | published
+                      </p>
+                    </div>
+
+                    <div className="bg-gray-50 p-3 rounded border-l-4 border-purple-500">
+                      <p className="font-bold">Sheet 2: "Modules"</p>
+                      <p className="text-xs font-mono bg-white p-2 mt-1 rounded">
+                        id | courseId | title | description | type | content | youtubeUrl | question | correctAnswer | order
+                      </p>
+                      <p className="text-xs text-gray-600 mt-1 mb-2">
+                        <strong>Type bisa:</strong>
+                      </p>
+                      <ul className="text-xs space-y-1 ml-4">
+                        <li>• <strong>video</strong> - Video dari YouTube (isi youtubeUrl)</li>
+                        <li>• <strong>text</strong> - Materi teks/sambutan (isi content)</li>
+                        <li>• <strong>quiz</strong> - Pre/Post test (isi question & correctAnswer)</li>
+                      </ul>
+                      <p className="text-xs text-gray-600 mt-2">
+                        Contoh video: mod1 | course1 | Intro | Pengenalan React | video | - | https://youtube.com/watch?v=xxx | Apa itu React? | Library JavaScript | 1
+                      </p>
+                      <p className="text-xs text-gray-600 mt-1">
+                        Contoh text: mod2 | course1 | Sambutan | Selamat datang! | text | Selamat datang di kursus React... | - | - | - | 2
+                      </p>
+                    </div>
+
+                    <div className="bg-gray-50 p-3 rounded border-l-4 border-green-500">
+                      <p className="font-bold">Sheet 3: "Users"</p>
+                      <p className="text-xs font-mono bg-white p-2 mt-1 rounded">
+                        id | username | password | name | email | role
+                      </p>
+                      <p className="text-xs text-gray-600 mt-1">
+                        Contoh: user1 | admin | admin123 | Administrator | admin@lms.com | admin
+                      </p>
+                    </div>
+
+                    <div className="bg-gray-50 p-3 rounded border-l-4 border-yellow-500">
+                      <p className="font-bold">Sheet 4: "Progress"</p>
+                      <p className="text-xs font-mono bg-white p-2 mt-1 rounded">
+                        id | userId | courseId | moduleId | completed | timestamp
+                      </p>
+                      <p className="text-xs text-gray-600 mt-1">
+                        Sheet ini akan diisi otomatis oleh sistem
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-white p-4 rounded-lg">
+                  <p className="font-bold text-lg mb-3">⚙️ LANGKAH 2: Deploy Google Apps Script</p>
+                  <ol className="list-decimal list-inside space-y-2 ml-4">
+                    <li>Di spreadsheet, klik <strong>Extensions → Apps Script</strong></li>
+                    <li>Hapus kode default, copy-paste <strong>kode dari artifact "Google Apps Script"</strong></li>
+                    <li>Klik <strong>💾 Save</strong> (Ctrl+S)</li>
+                    <li>Klik <strong>Deploy → New deployment</strong></li>
+                    <li>Klik icon ⚙️ gear, pilih <strong>"Web app"</strong></li>
+                    <li>Settings:
+                      <ul className="ml-6 mt-2 space-y-1">
+                        <li>• Description: LMS API</li>
+                        <li>• Execute as: <strong>Me</strong></li>
+                        <li>• Who has access: <strong>Anyone</strong></li>
+                      </ul>
+                    </li>
+                    <li>Klik <strong>Deploy</strong></li>
+                    <li>Authorize access (pilih akun Google Anda)</li>
+                    <li><strong>Copy URL Web App</strong> yang muncul</li>
+                  </ol>
+                </div>
+
+                <div className="bg-white p-4 rounded-lg">
+                  <p className="font-bold text-lg mb-3">🔗 LANGKAH 3: Hubungkan ke LMS</p>
+                  <ol className="list-decimal list-inside space-y-2 ml-4">
+                    <li>Paste URL Web App ke form di bawah</li>
+                    <li>Klik "Hubungkan ke API"</li>
+                    <li>Selesai! Login dengan username/password dari sheet Users</li>
+                  </ol>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Google Apps Script Web App URL
+                </label>
+                <input
+                  type="text"
+                  value={urlInput}
+                  onChange={(e) => setUrlInput(e.target.value)}
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  placeholder="https://script.google.com/macros/s/..."
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  Paste URL Web App dari Google Apps Script deployment
+                </p>
+              </div>
+
+              {error && (
+                <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">
+                  {error}
+                </div>
+              )}
+
+              <button
+                onClick={handleConnect}
+                disabled={loading || !urlInput}
+                className="w-full bg-blue-600 text-white py-3 rounded-lg font-semibold hover:bg-blue-700 transition disabled:bg-gray-400 flex items-center justify-center"
+              >
+                {loading ? (
+                  <>
+                    <RefreshCw className="w-5 h-5 mr-2 animate-spin" />
+                    Menghubungkan...
+                  </>
+                ) : (
+                  <>
+                    <Settings className="w-5 h-5 mr-2" />
+                    Hubungkan ke API
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // Login View
+  const LoginView = () => {
+    const [username, setUsername] = useState('');
+    const [password, setPassword] = useState('');
+    const [loginError, setLoginError] = useState('');
+
+    const handleLogin = async () => {
+      const user = users.find(u => u.username === username && u.password === password);
+      if (user) {
+        setCurrentUser(user);
+        await loadUserProgress(user.id);
+        setCurrentView(user.role === 'admin' ? 'admin-dashboard' : 'student-dashboard');
+        setLoginError('');
+      } else {
+        setLoginError('Username atau password salah');
+      }
+    };
+
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center p-4">
+        <div className="bg-white rounded-lg shadow-2xl p-8 w-full max-w-md">
+          <div className="text-center mb-8">
+            <BookOpen className="w-16 h-16 text-blue-600 mx-auto mb-4" />
+            <h1 className="text-3xl font-bold text-gray-800">LMS Platform</h1>
+            <p className="text-gray-600 mt-2">Login ke Sistem</p>
+          </div>
+          
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Username</label>
+              <input
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Password</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                onKeyPress={(e) => e.key === 'Enter' && handleLogin()}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            
+            {loginError && (
+              <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">
+                {loginError}
+              </div>
+            )}
+            
+            <button
+              onClick={handleLogin}
+              className="w-full bg-blue-600 text-white py-3 rounded-lg font-semibold hover:bg-blue-700 transition"
+            >
+              Login
+            </button>
+
+            <button
+              onClick={() => {
+                setIsConnected(false);
+                setCurrentView('setup');
+              }}
+              className="w-full text-gray-600 hover:text-gray-800 text-sm"
+            >
+              ← Kembali ke Setup
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // Sidebar
+  const Sidebar = ({ role }) => {
+    const adminMenu = [
+      { icon: Home, label: 'Dashboard', view: 'admin-dashboard' },
+    ];
+
+    const studentMenu = [
+      { icon: Home, label: 'Dashboard', view: 'student-dashboard' },
+    ];
+
+    const menu = role === 'admin' ? adminMenu : studentMenu;
+
+    const handleSync = async () => {
+      setLoading(true);
+      await syncData(apiUrl);
+      if (currentUser) {
+        await loadUserProgress(currentUser.id);
+      }
+      setLoading(false);
+      alert('Data berhasil di-sync!');
+    };
+
+    return (
+      <div className={`${sidebarOpen ? 'w-64' : 'w-0'} bg-gray-900 text-white transition-all duration-300 overflow-hidden`}>
+        <div className="p-6">
+          <div className="flex items-center space-x-3 mb-8">
+            <BookOpen className="w-8 h-8" />
+            <h2 className="text-xl font-bold">LMS</h2>
+          </div>
+          
+          <nav className="space-y-2">
+            {menu.map((item) => (
+              <button
+                key={item.view}
+                onClick={() => setCurrentView(item.view)}
+                className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition ${
+                  currentView === item.view ? 'bg-blue-600' : 'hover:bg-gray-800'
+                }`}
+              >
+                <item.icon className="w-5 h-5" />
+                <span>{item.label}</span>
+              </button>
+            ))}
+            
+            <button
+              onClick={handleSync}
+              disabled={loading}
+              className="w-full flex items-center space-x-3 px-4 py-3 rounded-lg hover:bg-gray-800 transition disabled:opacity-50"
+            >
+              <RefreshCw className={`w-5 h-5 ${loading ? 'animate-spin' : ''}`} />
+              <span>{loading ? 'Syncing...' : 'Sync Data'}</span>
+            </button>
+          </nav>
+          
+          <div className="mt-8 pt-8 border-t border-gray-700">
+            <div className="flex items-center space-x-3 mb-4">
+              <div className="w-10 h-10 bg-blue-600 rounded-full flex items-center justify-center">
+                {currentUser?.name?.charAt(0)}
+              </div>
+              <div>
+                <p className="font-semibold">{currentUser?.name}</p>
+                <p className="text-sm text-gray-400">{currentUser?.role}</p>
+              </div>
+            </div>
+            <button
+              onClick={() => {
+                setCurrentUser(null);
+                setCurrentView('login');
+              }}
+              className="w-full bg-red-600 hover:bg-red-700 px-4 py-2 rounded-lg transition"
+            >
+              Logout
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // Admin Dashboard
+  const AdminDashboard = () => {
+    return (
+      <div className="p-8">
+        <h1 className="text-3xl font-bold text-gray-800 mb-8">Dashboard Administrator</h1>
+        
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+          <div className="bg-blue-500 text-white rounded-lg p-6 shadow-lg">
+            <BookOpen className="w-12 h-12 mb-4" />
+            <h3 className="text-2xl font-bold">{courses.length}</h3>
+            <p className="text-blue-100">Total Course</p>
+          </div>
+          
+          <div className="bg-purple-500 text-white rounded-lg p-6 shadow-lg">
+            <Video className="w-12 h-12 mb-4" />
+            <h3 className="text-2xl font-bold">{modules.length}</h3>
+            <p className="text-purple-100">Total Modul</p>
+          </div>
+          
+          <div className="bg-green-500 text-white rounded-lg p-6 shadow-lg">
+            <Users className="w-12 h-12 mb-4" />
+            <h3 className="text-2xl font-bold">{users.filter(u => u.role === 'student').length}</h3>
+            <p className="text-green-100">Total Siswa</p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-white rounded-lg shadow-lg p-6">
+            <h2 className="text-xl font-bold text-gray-800 mb-4">📚 Daftar Course</h2>
+            <div className="space-y-3">
+              {courses.map(course => (
+                <div key={course.id} className="p-4 border border-gray-200 rounded-lg">
+                  <h3 className="font-semibold text-gray-800">{course.title}</h3>
+                  <p className="text-sm text-gray-600">{course.description}</p>
+                  <div className="mt-2 flex items-center justify-between">
+                    <span className="text-xs bg-gray-100 px-2 py-1 rounded">{course.category}</span>
+                    <span className={`text-xs px-2 py-1 rounded ${
+                      course.status === 'published' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'
+                    }`}>
+                      {course.status}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-lg shadow-lg p-6">
+            <h2 className="text-xl font-bold text-gray-800 mb-4">👥 Daftar User</h2>
+            <div className="space-y-3">
+              {users.map(user => (
+                <div key={user.id} className="p-4 border border-gray-200 rounded-lg flex items-center justify-between">
+                  <div>
+                    <h3 className="font-semibold text-gray-800">{user.name}</h3>
+                    <p className="text-sm text-gray-600">{user.email}</p>
+                  </div>
+                  <span className={`text-xs px-3 py-1 rounded-full ${
+                    user.role === 'admin' ? 'bg-red-100 text-red-800' : 'bg-blue-100 text-blue-800'
+                  }`}>
+                    {user.role}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // Student Dashboard
+  const StudentDashboard = () => {
+    const enrolledCourses = courses.filter(c => c.status === 'published');
+
+    const getUserProgress = (courseId) => {
+      return userProgress.filter(p => 
+        p.courseId === courseId &&
+        p.completed === 'true'
+      );
+    };
+
+    return (
+      <div className="p-8">
+        <h1 className="text-3xl font-bold text-gray-800 mb-8">Dashboard Siswa</h1>
+        
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+          <div className="bg-blue-500 text-white rounded-lg p-6 shadow-lg">
+            <BookOpen className="w-12 h-12 mb-4" />
+            <h3 className="text-2xl font-bold">{enrolledCourses.length}</h3>
+            <p className="text-blue-100">Course Tersedia</p>
+          </div>
+          
+          <div className="bg-green-500 text-white rounded-lg p-6 shadow-lg">
+            <CheckCircle className="w-12 h-12 mb-4" />
+            <h3 className="text-2xl font-bold">{userProgress.length}</h3>
+            <p className="text-green-100">Modul Selesai</p>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-lg shadow-lg p-6">
+          <h2 className="text-xl font-bold text-gray-800 mb-4">Course yang Tersedia</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {enrolledCourses.map(course => {
+              const courseModules = modules.filter(m => m.courseId === course.id);
+              const completedModules = getUserProgress(course.id);
+              const progress = courseModules.length > 0 
+                ? (completedModules.length / courseModules.length) * 100 
+                : 0;
+
+              return (
+                <div key={course.id} className="border border-gray-200 rounded-lg p-6 hover:shadow-lg transition">
+                  <h3 className="text-lg font-bold text-gray-800 mb-2">{course.title}</h3>
+                  <p className="text-sm text-gray-600 mb-4">{course.description}</p>
+                  <div className="mb-4">
+                    <div className="flex justify-between text-sm text-gray-600 mb-1">
+                      <span>Progress</span>
+                      <span>{Math.round(progress)}%</span>
+                    </div>
+                    <div className="w-full bg-gray-200 rounded-full h-2">
+                      <div 
+                        className="bg-blue-600 h-2 rounded-full transition-all"
+                        style={{ width: `${progress}%` }}
+                      />
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => {
+                      setSelectedCourse(course);
+                      setCurrentView('course-detail');
+                    }}
+                    className="w-full bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700 transition"
+                  >
+                    Lihat Course
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // Course Detail
+  const CourseDetail = () => {
+    if (!selectedCourse) return null;
+
+    const courseModules = modules
+      .filter(m => m.courseId === selectedCourse.id)
+      .sort((a, b) => parseInt(a.order) - parseInt(b.order));
+
+    const completedModules = userProgress
+      .filter(p => p.courseId === selectedCourse.id && p.completed === 'true')
+      .map(p => p.moduleId);
+
+    const handleModuleComplete = async (moduleId) => {
+      await saveProgress(selectedCourse.id, moduleId, true);
+      setSelectedModule(null);
+      setShowQuiz(false);
+      setQuizAnswer('');
+      setQuizFeedback('');
+    };
+
+    const handleQuizSubmit = async (module) => {
+      const isCorrect = await submitQuizAnswer(module.id, quizAnswer);
+      if (isCorrect) {
+        await handleModuleComplete(module.id);
+      }
+    };
+
+    return (
+      <div className="p-8">
+        <button
+          onClick={() => setCurrentView('student-dashboard')}
+          className="mb-6 text-blue-600 hover:text-blue-800"
+        >
+          ← Kembali
+        </button>
+
+        <div className="bg-white rounded-lg shadow-lg p-8 mb-6">
+          <h1 className="text-3xl font-bold text-gray-800 mb-4">{selectedCourse.title}</h1>
+          <p className="text-gray-600 mb-4">{selectedCourse.description}</p>
+          <div className="flex items-center space-x-4">
+            <span className="bg-blue-100 text-blue-800 px-4 py-2 rounded-full text-sm">
+              {courseModules.length} Modul
+            </span>
+            <span className="bg-green-100 text-green-800 px-4 py-2 rounded-full text-sm">
+              {completedModules.length} Selesai
+            </span>
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          {courseModules.map((module, index) => {
+            const isCompleted = completedModules.includes(module.id);
+            const isLocked = index > 0 && !completedModules.includes(courseModules[index - 1].id);
+            const isActive = selectedModule?.id === module.id;
+
+            return (
+              <div key={module.id} className="bg-white rounded-lg shadow-lg overflow-hidden">
+                <div className="p-6">
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="flex items-center space-x-4 flex-1">
+                      <div className={`w-12 h-12 rounded-full flex items-center justify-center font-bold ${
+                        isCompleted ? 'bg-green-500 text-white' : isLocked ? 'bg-gray-300 text-gray-500' : 'bg-blue-500 text-white'
+                      }`}>
+                        {isCompleted ? <CheckCircle className="w-6 h-6" /> : isLocked ? <Lock className="w-6 h-6" /> : index + 1}
+                      </div>
+                      <div className="flex-1">
+                        <div className="flex items-center space-x-2">
+                          <h3 className="text-lg font-bold text-gray-800">{module.title}</h3>
+                          {module.type === 'video' && <Video className="w-4 h-4 text-purple-600" />}
+                          {module.type === 'text' && <FileText className="w-4 h-4 text-blue-600" />}
+                          {module.type === 'quiz' && <HelpCircle className="w-4 h-4 text-orange-600" />}
+                        </div>
+                        <p className="text-sm text-gray-600">{module.description}</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {!isLocked && isActive && (
+                    <div className="mt-4">
+                      {module.type === 'video' && (
+                        <div>
+                          <div className="aspect-video mb-4">
+                            <iframe
+                              width="100%"
+                              height="100%"
+                              src={`https://www.youtube.com/embed/${extractYouTubeId(module.youtubeUrl)}`}
+                              title={module.title}
+                              frameBorder="0"
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                              allowFullScreen
+                              className="rounded-lg"
+                            />
+                          </div>
+                          
+                          {module.question && !isCompleted && (
+                            <div className="bg-orange-50 border border-orange-200 rounded-lg p-6 mb-4">
+                              <h4 className="font-bold text-orange-900 mb-3 flex items-center">
+                                <HelpCircle className="w-5 h-5 mr-2" />
+                                Pertanyaan Konfirmasi
+                              </h4>
+                              <p className="text-gray-700 mb-4">{module.question}</p>
+                              <input
+                                type="text"
+                                value={quizAnswer}
+                                onChange={(e) => setQuizAnswer(e.target.value)}
+                                placeholder="Ketik jawaban Anda..."
+                                className="w-full px-4 py-2 border border-gray-300 rounded-lg mb-3 focus:ring-2 focus:ring-orange-500"
+                              />
+                              {quizFeedback && (
+                                <div className={`mb-3 p-3 rounded ${
+                                  quizFeedback.includes('✅') ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+                                }`}>
+                                  {quizFeedback}
+                                </div>
+                              )}
+                              <button
+                                onClick={() => handleQuizSubmit(module)}
+                                disabled={loading || !quizAnswer.trim()}
+                                className="w-full bg-orange-600 text-white py-3 rounded-lg hover:bg-orange-700 transition disabled:bg-gray-400"
+                              >
+                                {loading ? 'Memeriksa...' : 'Submit Jawaban'}
+                              </button>
+                            </div>
+                          )}
+
+                          {!module.question && !isCompleted && (
+                            <button
+                              onClick={() => handleModuleComplete(module.id)}
+                              className="w-full bg-green-600 text-white py-3 rounded-lg hover:bg-green-700 transition flex items-center justify-center space-x-2"
+                            >
+                              <CheckCircle className="w-5 h-5" />
+                              <span>Tandai Selesai</span>
+                            </button>
+                          )}
+                          
+                          {isCompleted && (
+                            <div className="bg-green-100 text-green-800 py-3 rounded-lg text-center flex items-center justify-center space-x-2">
+                              <CheckCircle className="w-5 h-5" />
+                              <span>Modul Selesai</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {module.type === 'text' && (
+                        <div>
+                          <div className="bg-gray-50 border border-gray-200 rounded-lg p-6 mb-4">
+                            <div className="prose max-w-none">
+                              <p className="text-gray-700 whitespace-pre-wrap">{module.content}</p>
+                            </div>
+                          </div>
+                          
+                          {module.question && !isCompleted && (
+                            <div className="bg-orange-50 border border-orange-200 rounded-lg p-6 mb-4">
+                              <h4 className="font-bold text-orange-900 mb-3 flex items-center">
+                                <HelpCircle className="w-5 h-5 mr-2" />
+                                Pertanyaan Konfirmasi
+                              </h4>
+                              <p className="text-gray-700 mb-4">{module.question}</p>
+                              <input
+                                type="text"
+                                value={quizAnswer}
+                                onChange={(e) => setQuizAnswer(e.target.value)}
+                                placeholder="Ketik jawaban Anda..."
+                                className="w-full px-4 py-2 border border-gray-300 rounded-lg mb-3 focus:ring-2 focus:ring-orange-500"
+                              />
+                              {quizFeedback && (
+                                <div className={`mb-3 p-3 rounded ${
+                                  quizFeedback.includes('✅') ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+                                }`}>
+                                  {quizFeedback}
+                                </div>
+                              )}
+                              <button
+                                onClick={() => handleQuizSubmit(module)}
+                                disabled={loading || !quizAnswer.trim()}
+                                className="w-full bg-orange-600 text-white py-3 rounded-lg hover:bg-orange-700 transition disabled:bg-gray-400"
+                              >
+                                {loading ? 'Memeriksa...' : 'Submit Jawaban'}
+                              </button>
+                            </div>
+                          )}
+
+                          {!module.question && !isCompleted && (
+                            <button
+                              onClick={() => handleModuleComplete(module.id)}
+                              className="w-full bg-green-600 text-white py-3 rounded-lg hover:bg-green-700 transition flex items-center justify-center space-x-2"
+                            >
+                              <CheckCircle className="w-5 h-5" />
+                              <span>Tandai Selesai</span>
+                            </button>
+                          )}
+                          
+                          {isCompleted && (
+                            <div className="bg-green-100 text-green-800 py-3 rounded-lg text-center flex items-center justify-center space-x-2">
+                              <CheckCircle className="w-5 h-5" />
+                              <span>Modul Selesai</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {module.type === 'quiz' && (
+                        <div className="bg-blue-50 border border-blue-200 rounded-lg p-6">
+                          <h4 className="font-bold text-blue-900 mb-3 flex items-center">
+                            <HelpCircle className="w-5 h-5 mr-2" />
+                            {module.title}
+                          </h4>
+                          <p className="text-gray-700 mb-4">{module.question}</p>
+                          
+                          {!isCompleted ? (
+                            <>
+                              <input
+                                type="text"
+                                value={quizAnswer}
+                                onChange={(e) => setQuizAnswer(e.target.value)}
+                                placeholder="Ketik jawaban Anda..."
+                                className="w-full px-4 py-2 border border-gray-300 rounded-lg mb-3 focus:ring-2 focus:ring-blue-500"
+                              />
+                              {quizFeedback && (
+                                <div className={`mb-3 p-3 rounded ${
+                                  quizFeedback.includes('✅') ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+                                }`}>
+                                  {quizFeedback}
+                                </div>
+                              )}
+                              <button
+                                onClick={() => handleQuizSubmit(module)}
+                                disabled={loading || !quizAnswer.trim()}
+                                className="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 transition disabled:bg-gray-400"
+                              >
+                                {loading ? 'Memeriksa...' : 'Submit Jawaban'}
+                              </button>
+                            </>
+                          ) : (
+                            <div className="bg-green-100 text-green-800 py-3 rounded-lg text-center flex items-center justify-center space-x-2">
+                              <CheckCircle className="w-5 h-5" />
+                              <span>Quiz Selesai</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {!isLocked && !isActive && (
+                    <button
+                      onClick={() => setSelectedModule(module)}
+                      className="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 transition flex items-center justify-center space-x-2"
+                    >
+                      <Play className="w-5 h-5" />
+                      <span>
+                        {module.type === 'video' && 'Tonton Video'}
+                        {module.type === 'text' && 'Baca Materi'}
+                        {module.type === 'quiz' && 'Mulai Quiz'}
+                      </span>
+                    </button>
+                  )}
+
+                  {isLocked && (
+                    <div className="bg-gray-100 text-gray-600 py-3 rounded-lg text-center flex items-center justify-center space-x-2">
+                      <Lock className="w-5 h-5" />
+                      <span>Selesaikan modul sebelumnya untuk membuka</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  // Main render
+  if (!isConnected || currentView === 'setup') {
+    return <SetupView />;
+  }
+
+  if (currentView === 'login') {
+    return <LoginView />;
+  }
+
+  return (
+    <div className="flex h-screen bg-gray-100">
+      <button
+        onClick={() => setSidebarOpen(!sidebarOpen)}
+        className="fixed top-4 left-4 z-50 bg-gray-900 text-white p-2 rounded-lg md:hidden"
+      >
+        {sidebarOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+      </button>
+
+      <Sidebar role={currentUser?.role} />
+      
+      <div className="flex-1 overflow-auto">
+        {currentView === 'admin-dashboard' && <AdminDashboard />}
+        {currentView === 'student-dashboard' && <StudentDashboard />}
+        {currentView === 'course-detail' && <CourseDetail />}
+      </div>
+    </div>
+  );
+};
+
+export default LMSPlatform;
